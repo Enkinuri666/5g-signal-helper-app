@@ -3,7 +3,10 @@ package com.vidvault.ui
 import android.annotation.SuppressLint
 import android.graphics.Bitmap
 import android.webkit.*
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
@@ -12,24 +15,31 @@ import androidx.compose.ui.viewinterop.AndroidView
 import com.vidvault.grok.GrokCapture
 
 /**
- * Sign in to grok.com with email + password, then browse to your generated
- * media. Every video the site loads is captured into the library.
+ * Sign in to grok.com with email + password, then tap "Sync all" to pull every
+ * video post on your account. Browsing your own media also captures as you go.
  */
 @SuppressLint("SetJavaScriptEnabled")
 @Composable
 fun SyncScreen(vm: VaultViewModel) {
     var captured by remember { mutableIntStateOf(0) }
+    var log by remember { mutableStateOf(listOf<String>()) }
+    var showLog by remember { mutableStateOf(false) }
     var web by remember { mutableStateOf<WebView?>(null) }
+    fun addLog(s: String) { log = (log + s).takeLast(60) }
+
     Column(Modifier.fillMaxSize()) {
         Card(Modifier.fillMaxWidth().padding(8.dp)) {
             Column(Modifier.padding(12.dp)) {
-                Text("Sign in with your Grok email and password, then open your generated media / imagine history and scroll through it. Videos are captured automatically.",
+                Text("Sign in with your Grok email and password, then tap Sync all.",
                     style = MaterialTheme.typography.bodySmall)
-                Text("Seen this session: $captured", Modifier.padding(top = 8.dp))
-                Row {
+                Text("Videos found this session: $captured" + (log.lastOrNull()?.let { "  ·  $it" } ?: ""),
+                    Modifier.padding(top = 8.dp), style = MaterialTheme.typography.bodySmall)
+                Row(Modifier.horizontalScroll(rememberScrollState())) {
+                    Button(onClick = { addLog("Syncing…"); web?.evaluateJavascript(GrokCapture.SYNC_JS, null) }) { Text("Sync all") }
                     TextButton(onClick = { web?.loadUrl("https://grok.com/sign-in") }) { Text("Sign in") }
+                    TextButton(onClick = { web?.loadUrl("https://grok.com/imagine/favorites") }) { Text("My media") }
                     TextButton(onClick = { web?.reload() }) { Text("Reload") }
-                    TextButton(onClick = { web?.loadUrl("https://grok.com/imagine") }) { Text("My media") }
+                    TextButton(onClick = { showLog = true }) { Text("Log") }
                     TextButton(onClick = {
                         CookieManager.getInstance().removeAllCookies(null); web?.loadUrl("https://grok.com/")
                     }) { Text("Sign out") }
@@ -38,30 +48,34 @@ fun SyncScreen(vm: VaultViewModel) {
         }
         AndroidView(modifier = Modifier.fillMaxWidth().weight(1f), factory = { ctx ->
             WebView(ctx).apply {
-                // Without explicit MATCH_PARENT the WebView reports a 0px viewport height,
-                // and grok.com's full-height layout collapses to nothing (only the banner shows).
+                // Without explicit MATCH_PARENT the WebView reports a 0px viewport height.
                 layoutParams = android.view.ViewGroup.LayoutParams(
                     android.view.ViewGroup.LayoutParams.MATCH_PARENT, android.view.ViewGroup.LayoutParams.MATCH_PARENT)
                 settings.javaScriptEnabled = true
                 settings.domStorageEnabled = true
-                settings.mediaPlaybackRequiresUserGesture = true
                 settings.databaseEnabled = true
+                settings.mediaPlaybackRequiresUserGesture = true
                 settings.loadWithOverviewMode = true
                 settings.useWideViewPort = true
-                // grok.com blanks out / pushes "Open in app" for Android WebViews.
-                // Present as regular mobile Chrome: drop the "; wv" and "Version/4.0" markers.
                 settings.userAgentString = settings.userAgentString
                     .replace("; wv)", ")").replace(Regex("Version/\\d+\\.\\d+ "), "")
                 webChromeClient = WebChromeClient()
                 CookieManager.getInstance().setAcceptThirdPartyCookies(this, true)
                 addJavascriptInterface(object {
-                    @JavascriptInterface fun onJson(s: String) {
-                        val items = GrokCapture.parse(s)
-                        if (items.isNotEmpty()) post { captured += items.size; vm.ingest(items) }
+                    @JavascriptInterface fun onJson(url: String, body: String) {
+                        if (!GrokCapture.isOwnMedia(url)) {
+                            if (".mp4" in body) post { addLog("ignored (not your media list): " + url.take(80)) }
+                            return
+                        }
+                        val items = GrokCapture.parse(body)
+                        post {
+                            addLog("${items.size} video(s) from " + url.substringAfter("grok.com").take(60))
+                            if (items.isNotEmpty()) { captured += items.size; vm.ingest(items) }
+                        }
                     }
+                    @JavascriptInterface fun onLog(s: String) { post { addLog(s) } }
                 }, "Android")
                 webViewClient = object : WebViewClient() {
-                    // Keep web pages inside the app; never hand off to the Grok app / Play Store.
                     override fun shouldOverrideUrlLoading(v: WebView, r: WebResourceRequest): Boolean {
                         val scheme = r.url.scheme ?: return true
                         return scheme != "http" && scheme != "https"
@@ -71,9 +85,15 @@ fun SyncScreen(vm: VaultViewModel) {
                 }
                 if (androidx.webkit.WebViewFeature.isFeatureSupported(androidx.webkit.WebViewFeature.DOCUMENT_START_SCRIPT))
                     androidx.webkit.WebViewCompat.addDocumentStartJavaScript(this, GrokCapture.HOOK_JS, setOf("https://grok.com", "https://*.grok.com"))
-                loadUrl("https://grok.com/")
+                loadUrl("https://grok.com/imagine")
                 web = this
             }
         })
     }
+
+    if (showLog) AlertDialog(onDismissRequest = { showLog = false },
+        confirmButton = { TextButton({ showLog = false }) { Text("Close") } },
+        title = { Text("Sync log") },
+        text = { Text(log.joinToString("\n").ifBlank { "Nothing yet" }, style = MaterialTheme.typography.bodySmall,
+            modifier = Modifier.heightIn(max = 400.dp).verticalScroll(rememberScrollState())) })
 }

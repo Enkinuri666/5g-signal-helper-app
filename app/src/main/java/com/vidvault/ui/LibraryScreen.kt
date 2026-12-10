@@ -144,7 +144,16 @@ private fun FilterPanel(vm: VaultViewModel, f: Filters) {
                     { Text("${t.tag.substringAfter(':')} (${t.n})") }) }
             }
         }
-        TextButton(onClick = { set(Filters(query = f.query)) }) { Text("Reset filters") }
+        var confirm by remember { mutableStateOf(false) }
+        Row {
+            TextButton(onClick = { set(Filters(query = f.query)) }) { Text("Reset filters") }
+            TextButton(onClick = { confirm = true }) { Text("Clear library…", color = MaterialTheme.colorScheme.error) }
+        }
+        if (confirm) AlertDialog(onDismissRequest = { confirm = false },
+            title = { Text("Clear library?") },
+            text = { Text("Removes all videos and tags from VidVault. Downloaded files stay on the device; your Grok account is not touched.") },
+            confirmButton = { TextButton({ vm.clearLibrary(); confirm = false }) { Text("Clear") } },
+            dismissButton = { TextButton({ confirm = false }) { Text("Cancel") } })
         Spacer(Modifier.height(24.dp))
     }
 }

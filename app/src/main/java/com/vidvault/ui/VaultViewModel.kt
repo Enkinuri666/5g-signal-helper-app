@@ -72,6 +72,10 @@ class VaultViewModel(app: Application) : AndroidViewModel(app) {
         val n = repo.ingest(items); if (n > 0) status.value = "Added $n new video(s)"
     }
 
+    fun clearLibrary() = viewModelScope.launch {
+        dao.clearTags(); dao.clearVideos(); selection.value = emptyList(); status.value = "Library cleared"
+    }
+
     fun toggleSelect(id: String) = selection.update { if (id in it) it - id else it + id }
     fun clearSelection() { selection.value = emptyList() }
     fun moveSelected(i: Int, d: Int) = selection.update { l ->
