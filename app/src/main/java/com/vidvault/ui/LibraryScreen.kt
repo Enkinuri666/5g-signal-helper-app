@@ -38,6 +38,17 @@ fun LibraryScreen(vm: VaultViewModel, openEditor: () -> Unit, openSync: () -> Un
             OutlinedTextField(f.query, { q -> vm.filters.value = f.copy(query = q) }, Modifier.weight(1f),
                 placeholder = { Text("Search prompts & tags") }, singleLine = true,
                 leadingIcon = { Icon(Icons.Default.Search, null) })
+            var sortMenu by remember { mutableStateOf(false) }
+            Box {
+                IconButton(onClick = { sortMenu = true }) { Icon(Icons.Default.Sort, "Sort") }
+                DropdownMenu(sortMenu, { sortMenu = false }) {
+                    Sort.entries.forEach { s ->
+                        DropdownMenuItem(text = { Text(s.label) }, onClick = { vm.filters.value = f.copy(sort = s); sortMenu = false },
+                            leadingIcon = { if (f.sort == s) Icon(Icons.Default.Check, null) })
+                    }
+                }
+            }
+            IconButton(onClick = vm::selectAllVisible) { Icon(Icons.Default.SelectAll, "Select all") }
             BadgedBox(badge = { val n = activeCount(f); if (n > 0) Badge { Text("$n") } }) {
                 IconButton(onClick = { showFilters = true }) { Icon(Icons.Default.FilterList, "Filters") }
             }
@@ -53,6 +64,7 @@ fun LibraryScreen(vm: VaultViewModel, openEditor: () -> Unit, openSync: () -> Un
             Row(Modifier.fillMaxWidth().background(MaterialTheme.colorScheme.surface).padding(4.dp),
                 verticalAlignment = Alignment.CenterVertically) {
                 Text("${sel.size} selected", Modifier.padding(start = 8.dp).weight(1f))
+                IconButton(onClick = vm::selectAllVisible) { Icon(Icons.Default.SelectAll, "Select all") }
                 IconButton(onClick = { vm.download(sel) }) { Icon(Icons.Default.Download, "Download") }
                 IconButton(onClick = { folderPrompt = true }) { Icon(Icons.Default.CreateNewFolder, "Move to folder") }
                 IconButton(onClick = openEditor) { Icon(Icons.Default.Movie, "Merge") }
@@ -116,7 +128,7 @@ private fun FilterPanel(vm: VaultViewModel, f: Filters) {
     Column(Modifier.padding(16.dp).verticalScroll(rememberScrollState())) {
         Text("Sort", style = MaterialTheme.typography.titleSmall)
         FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-            Sort.entries.forEach { s -> FilterChip(f.sort == s, { set(f.copy(sort = s)) }, { Text(s.name.lowercase().replace('_', ' ')) }) }
+            Sort.entries.forEach { s -> FilterChip(f.sort == s, { set(f.copy(sort = s)) }, { Text(s.label) }) }
         }
         Text("Availability", style = MaterialTheme.typography.titleSmall)
         FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
