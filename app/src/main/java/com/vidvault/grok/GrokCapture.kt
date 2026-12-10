@@ -106,7 +106,10 @@ object GrokCapture {
           for (const m of ['image/jpeg','image/png','image/webp']) await pageAssets(m);
           await pageAssets('video/mp4');
           // Your generations live in the post lists; non-owned posts are filtered out in the app.
-          for (const flt of [{source:'MEDIA_POST_SOURCE_LIKED'}, {}]) {
+          // Known list plus other source names Grok may use for your own generations; unknown ones just fail.
+          const sources = ['MEDIA_POST_SOURCE_LIKED','MEDIA_POST_SOURCE_OWNED','MEDIA_POST_SOURCE_SELF','MEDIA_POST_SOURCE_USER',
+                           'MEDIA_POST_SOURCE_CREATED','MEDIA_POST_SOURCE_GENERATED','MEDIA_POST_SOURCE_MY_POSTS','MEDIA_POST_SOURCE_HISTORY'];
+          for (const flt of sources.map(function(x){ return {source:x}; }).concat([{}])) {
             let cursor = null, pages = 0, n = 0;
             do {
               const body = {limit: 40, filter: flt}; if (cursor) body.cursor = cursor;
@@ -120,6 +123,33 @@ object GrokCapture {
             Android.onLog('posts ' + JSON.stringify(flt) + ': ' + n + ' in ' + pages + ' page(s)');
           }
           Android.onLog('Sync finished');
+        })();
+    """.trimIndent()
+
+    /**
+     * Scrolls the page's main list to the bottom over and over, so the site loads (and the hook
+     * captures) your whole catalogue. Stops after the content stops growing; reports via onScrollDone.
+     */
+    val AUTOSCROLL_JS = """
+        (function(){
+          if (window.__vvScrolling) return; window.__vvScrolling = true;
+          function scroller(){
+            var best = document.scrollingElement, bh = best ? best.scrollHeight : 0;
+            document.querySelectorAll('*').forEach(function(el){
+              var oy = getComputedStyle(el).overflowY;
+              if ((oy == 'auto' || oy == 'scroll') && el.scrollHeight > el.clientHeight + 50 && el.scrollHeight > bh) { best = el; bh = el.scrollHeight; }
+            });
+            return best;
+          }
+          var still = 0, last = -1, rounds = 0;
+          var t = setInterval(function(){
+            var el = scroller(); if (!el) return;
+            el.scrollTop = el.scrollHeight; window.scrollTo(0, document.body.scrollHeight);
+            rounds++;
+            if (el.scrollHeight == last) still++; else { still = 0; last = el.scrollHeight; }
+            if (rounds % 10 == 0) Android.onLog('auto-scrolling… round ' + rounds);
+            if (still >= 8 || rounds > 2000) { clearInterval(t); window.__vvScrolling = false; Android.onScrollDone(rounds); }
+          }, 1200);
         })();
     """.trimIndent()
 

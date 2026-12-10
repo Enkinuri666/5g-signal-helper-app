@@ -25,12 +25,30 @@ fun SyncScreen(vm: VaultViewModel) {
     var log by remember { mutableStateOf(listOf<String>()) }
     var showLog by remember { mutableStateOf(false) }
     var web by remember { mutableStateOf<WebView?>(null) }
-    fun addLog(s: String) { log = (log + s).takeLast(60) }
+    fun addLog(s: String) { log = (log + s).takeLast(80) }
+    val ctx = androidx.compose.ui.platform.LocalContext.current
+    val prefs = remember { ctx.getSharedPreferences("vidvault", android.content.Context.MODE_PRIVATE) }
+    /** true while a full sync is paging and auto-scrolling. */
+    var fullSync by remember { mutableStateOf(false) }
+    var signedInSeen by remember { mutableStateOf(false) }
+    val savedPage = "https://grok.com/imagine/favorites"
+    fun startFullSync() {
+        if (fullSync) return
+        fullSync = true
+        addLog("Full sync: reading all lists, then auto-scrolling your saved page")
+        // Lists first; the saved page opens when the list script reports "Sync finished".
+        web?.evaluateJavascript(GrokCapture.SYNC_JS, null)
+    }
+    // First login: when grok.com starts answering signed-in requests and this has never run, do it once.
+    LaunchedEffect(signedInSeen) {
+        if (signedInSeen && !prefs.getBoolean("initialSyncDone", false)) startFullSync()
+    }
 
     Column(Modifier.fillMaxSize()) {
         Card(Modifier.fillMaxWidth().padding(8.dp)) {
             Column(Modifier.padding(12.dp)) {
-                Text("Sign in with your Grok email and password, then tap Sync all.",
+                Text(if (fullSync) "Full sync running: keep this tab open until it says complete."
+                    else "Sign in with your Grok email and password. The first full sync starts by itself.",
                     style = MaterialTheme.typography.bodySmall)
                 Text("Videos seen this session: $captured" + (log.lastOrNull()?.let { "  ·  $it" } ?: ""),
                     Modifier.padding(top = 8.dp), style = MaterialTheme.typography.bodySmall)
@@ -40,7 +58,8 @@ fun SyncScreen(vm: VaultViewModel) {
                     Text("  Auto-download new videos (HD, with audio)", style = MaterialTheme.typography.bodySmall)
                 }
                 Row(Modifier.horizontalScroll(rememberScrollState())) {
-                    Button(onClick = { addLog("Syncing…"); web?.evaluateJavascript(GrokCapture.SYNC_JS, null) }) { Text("Sync all") }
+                    Button(onClick = { startFullSync() }, enabled = !fullSync) { Text(if (fullSync) "Syncing…" else "Full sync") }
+                    TextButton(onClick = { addLog("Quick sync…"); web?.evaluateJavascript(GrokCapture.SYNC_JS, null) }) { Text("Quick sync") }
                     TextButton(onClick = { web?.loadUrl("https://grok.com/sign-in") }) { Text("Sign in") }
                     TextButton(onClick = { web?.loadUrl("https://grok.com/imagine/favorites") }) { Text("My media") }
                     TextButton(onClick = { web?.reload() }) { Text("Reload") }
@@ -69,6 +88,7 @@ fun SyncScreen(vm: VaultViewModel) {
                 addJavascriptInterface(object {
                     @JavascriptInterface fun onJson(url: String, body: String) {
                         if (!GrokCapture.isRelevant(url)) return
+
                         val c = GrokCapture.parse(url, body)
                         val path = url.substringAfter("grok.com").substringBefore("&pageToken").take(70)
                         post {
@@ -77,10 +97,22 @@ fun SyncScreen(vm: VaultViewModel) {
                                 else -> "${c.posts.size} video post(s) ← $path"
                             })
                             captured += c.videos.size + c.posts.size
+                            // Real data back means you're signed in.
+                            if (c.videos.isNotEmpty() || c.images.isNotEmpty() || c.posts.isNotEmpty()) signedInSeen = true
                             vm.ingest(c) { addLog(it) }
                         }
                     }
-                    @JavascriptInterface fun onLog(s: String) { post { addLog(s) } }
+                    @JavascriptInterface fun onLog(s: String) { post {
+                        addLog(s)
+                        if (fullSync && s == "Sync finished") web?.loadUrl(savedPage)
+                    } }
+                    @JavascriptInterface fun onScrollDone(rounds: Int) { post {
+                        if (fullSync) {
+                            fullSync = false
+                            prefs.edit().putBoolean("initialSyncDone", true).apply()
+                            addLog("Full sync complete ($rounds scroll rounds). Downloads continue in the background.")
+                        }
+                    } }
                 }, "Android")
                 webViewClient = object : WebViewClient() {
                     override fun shouldOverrideUrlLoading(v: WebView, r: WebResourceRequest): Boolean {
@@ -88,7 +120,11 @@ fun SyncScreen(vm: VaultViewModel) {
                         return scheme != "http" && scheme != "https"
                     }
                     override fun onPageStarted(v: WebView, url: String?, f: Bitmap?) { v.evaluateJavascript(GrokCapture.HOOK_JS, null) }
-                    override fun onPageFinished(v: WebView, url: String?) { v.evaluateJavascript(GrokCapture.HOOK_JS, null) }
+                    override fun onPageFinished(v: WebView, url: String?) {
+                        v.evaluateJavascript(GrokCapture.HOOK_JS, null)
+                        if (fullSync && url?.startsWith(savedPage) == true)
+                            v.postDelayed({ v.evaluateJavascript(GrokCapture.AUTOSCROLL_JS, null) }, 3000)
+                    }
                 }
                 if (androidx.webkit.WebViewFeature.isFeatureSupported(androidx.webkit.WebViewFeature.DOCUMENT_START_SCRIPT))
                     androidx.webkit.WebViewCompat.addDocumentStartJavaScript(this, GrokCapture.HOOK_JS, setOf("https://grok.com", "https://*.grok.com"))
