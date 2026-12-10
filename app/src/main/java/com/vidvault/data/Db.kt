@@ -25,6 +25,10 @@ data class Video(
 @Entity(tableName = "images")
 data class ImageAsset(@PrimaryKey val id: String, val url: String)
 
+/** Face signature of the main face in a video's reference image / thumbnail. found=false: no usable face. */
+@Entity(tableName = "faces")
+data class FaceSig(@PrimaryKey val videoId: String, val geom: String, val hist: String, val found: Boolean)
+
 /** Videos you deleted from VidVault; sync never brings these back. */
 @Entity(tableName = "hidden")
 data class Hidden(@PrimaryKey val id: String)
@@ -78,17 +82,29 @@ interface VideoDao {
 
     @Query("SELECT * FROM videos") suspend fun allNow(): List<Video>
 
+    @Insert(onConflict = OnConflictStrategy.REPLACE) suspend fun putFace(f: FaceSig)
+    @Query("SELECT * FROM faces") suspend fun faces(): List<FaceSig>
+    @Query("SELECT videoId FROM faces") suspend fun scannedIds(): List<String>
+    @Query("DELETE FROM tags WHERE tag LIKE 'face:%'") suspend fun clearFaceTags()
+
     @Query("DELETE FROM videos") suspend fun clearVideos()
     @Query("DELETE FROM tags") suspend fun clearTags()
 }
 
-@Database(entities = [Video::class, VideoTag::class, ImageAsset::class, Hidden::class], version = 2)
+@Database(entities = [Video::class, VideoTag::class, ImageAsset::class, Hidden::class, FaceSig::class], version = 3)
 abstract class AppDb : RoomDatabase() {
     abstract fun dao(): VideoDao
     companion object {
         @Volatile private var inst: AppDb? = null
         fun get(c: Context) = inst ?: synchronized(this) {
-            inst ?: Room.databaseBuilder(c, AppDb::class.java, "vidvault.db").fallbackToDestructiveMigration().build().also { inst = it }
+            inst ?: Room.databaseBuilder(c, AppDb::class.java, "vidvault.db").addMigrations(MIGRATION_2_3).fallbackToDestructiveMigration().build().also { inst = it }
         }
+    }
+}
+
+/** Keeps your library when adding face signatures. */
+val MIGRATION_2_3 = object : androidx.room.migration.Migration(2, 3) {
+    override fun migrate(db: androidx.sqlite.db.SupportSQLiteDatabase) {
+        db.execSQL("CREATE TABLE IF NOT EXISTS `faces` (`videoId` TEXT NOT NULL, `geom` TEXT NOT NULL, `hist` TEXT NOT NULL, `found` INTEGER NOT NULL, PRIMARY KEY(`videoId`))")
     }
 }
