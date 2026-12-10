@@ -27,6 +27,7 @@ fun SyncScreen(vm: VaultViewModel) {
                     style = MaterialTheme.typography.bodySmall)
                 Row {
                     Text("Seen this session: $captured", Modifier.weight(1f).padding(top = 12.dp))
+                    TextButton(onClick = { web?.reload() }) { Text("Reload") }
                     TextButton(onClick = { web?.loadUrl("https://grok.com/imagine") }) { Text("My media") }
                     TextButton(onClick = {
                         CookieManager.getInstance().removeAllCookies(null); web?.loadUrl("https://grok.com/")
@@ -39,6 +40,14 @@ fun SyncScreen(vm: VaultViewModel) {
                 settings.javaScriptEnabled = true
                 settings.domStorageEnabled = true
                 settings.mediaPlaybackRequiresUserGesture = true
+                settings.databaseEnabled = true
+                settings.loadWithOverviewMode = true
+                settings.useWideViewPort = true
+                // grok.com blanks out / pushes "Open in app" for Android WebViews.
+                // Present as regular mobile Chrome: drop the "; wv" and "Version/4.0" markers.
+                settings.userAgentString = settings.userAgentString
+                    .replace("; wv)", ")").replace(Regex("Version/\\d+\\.\\d+ "), "")
+                webChromeClient = WebChromeClient()
                 CookieManager.getInstance().setAcceptThirdPartyCookies(this, true)
                 addJavascriptInterface(object {
                     @JavascriptInterface fun onJson(s: String) {
@@ -47,6 +56,11 @@ fun SyncScreen(vm: VaultViewModel) {
                     }
                 }, "Android")
                 webViewClient = object : WebViewClient() {
+                    // Keep web pages inside the app; never hand off to the Grok app / Play Store.
+                    override fun shouldOverrideUrlLoading(v: WebView, r: WebResourceRequest): Boolean {
+                        val scheme = r.url.scheme ?: return true
+                        return scheme != "http" && scheme != "https"
+                    }
                     override fun onPageStarted(v: WebView, url: String?, f: Bitmap?) { v.evaluateJavascript(GrokCapture.HOOK_JS, null) }
                     override fun onPageFinished(v: WebView, url: String?) { v.evaluateJavascript(GrokCapture.HOOK_JS, null) }
                 }
