@@ -15,10 +15,21 @@ android {
         versionCode = 1
         versionName = "0.1.0"
     }
+    // A permanent key (from the VV_KEYSTORE_B64 / VV_KEYSTORE_PASSWORD repo secrets) keeps the
+    // signature identical across builds, so each new APK installs over the previous one.
+    val keystorePath = System.getenv("VV_KEYSTORE")
+    signingConfigs {
+        if (keystorePath != null && file(keystorePath).exists()) create("vidvault") {
+            storeFile = file(keystorePath)
+            storePassword = System.getenv("VV_KEYSTORE_PASSWORD")
+            keyAlias = "vidvault"
+            keyPassword = System.getenv("VV_KEYSTORE_PASSWORD")
+        }
+    }
     buildTypes {
         release {
             isMinifyEnabled = false
-            signingConfig = signingConfigs.getByName("debug")
+            signingConfig = signingConfigs.findByName("vidvault") ?: signingConfigs.getByName("debug")
         }
     }
     compileOptions {
