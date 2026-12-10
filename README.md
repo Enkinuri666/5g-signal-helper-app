@@ -1,77 +1,20 @@
-# 5g-signal-helper-app
+# VidVault
 
-Live **5G Alignment Compass** for the Vodafone Australia Arcadyan 5G FWA
-modem. Runs on your LAN, reads the modem's own radio metrics (RSRP, RSRQ,
-SINR, Cell ID), and overlays them on a compass driven by the phone's
-magnetometer and GPS — so you can physically rotate the modem toward the
-strongest cell without guessing from a stock browser UI.
+Android app (Kotlin + Jetpack Compose) that collects the videos you generated on grok.com into a local, searchable library.
 
-See [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md) for the full design,
-the local-first security posture, and the Archer BE500 routing notes.
+## Features
+- **Sync**: sign in to grok.com (email + password) in an in-app browser. While you browse your generated media, the app captures every video the site loads (URL, prompt, thumbnail, date).
+- **Auto tagging**: keywords and namespaced metatags (`style:anime`, `setting:forest`, `camera:drone`, `length:short`…) are extracted from each prompt. You can add or remove tags manually.
+- **Filtering**: full-text search, tag chips (match all / any), sort, date range, downloaded/online, favourites, folders.
+- **Folders**: auto folders grouped by metatag type, plus manual folders.
+- **Downloads**: saved to `Android/data/com.vidvault/files/library/<folder>/`, filed by your folder or the video's first metatag.
+- **Editor**: pick clips, reorder, trim each one, and export a single MP4 with automatic fades at each cut to `Movies/VidVault`.
 
-## Status
+## Build
+GitHub Actions builds an installable APK on every push (Actions → *Build APK* → artifact `vidvault-apk`).
+Locally: `gradle :app:assembleRelease` with the Android SDK installed.
 
-This is the **initial architecture + data-acquisition PoC** slice.
-
-- ✅ Modem adapter interface (`ModemAdapter`) and mock fixtures
-- ✅ Arcadyan adapter with two firmware handshakes (form + JSON-RPC)
-- ✅ `signal-helper probe` CLI to verify credentials and parse metrics
-- ✅ FastAPI backend serving `/api/signal` and `/api/health`
-- ⏳ PWA compass UI (next slice)
-- ⏳ SSE stream for sub-second updates (next slice)
-
-## Quick start
-
-```bash
-cd backend
-python -m venv .venv && source .venv/bin/activate
-pip install -e '.[dev]'
-
-# Offline dry run — talks to a fixture, not the modem.
-signal-helper probe --mock
-
-# Real modem — set the password first.
-export MODEM_PASSWORD='...'
-signal-helper probe
-
-# Run the backend + PWA. HTTP works for localhost testing.
-signal-helper serve --host 0.0.0.0 --port 8765
-```
-
-## LAN access from a phone (HTTPS)
-
-`DeviceOrientation`, `geolocation`, and the service worker only run in
-a "secure context" — HTTPS or `localhost`. Plain-HTTP LAN access from a
-phone doesn't qualify, so the compass will show a warning banner and the
-sensor buttons will no-op.
-
-Mint a self-signed cert and re-launch with `--tls`:
-
-```bash
-# On the machine running the backend.
-signal-helper cert --san 192.168.1.50 --san modem.local   # your LAN IPs/hostnames
-signal-helper serve --tls --host 0.0.0.0 --port 8765
-```
-
-`cert` auto-includes `127.0.0.1`, `localhost`, and the outbound LAN IP;
-add any extra address the phone will actually type via `--san`. The cert
-lives at `~/.signal-helper/tls/cert.pem` (key mode 0600).
-
-On the phone, visit `https://<lan-ip>:8765`. First load will warn "your
-connection is not private" — tap **Advanced → Proceed**. From then on
-sensor APIs and installing the PWA both work.
-
-## Layout
-
-```
-docs/
-  ARCHITECTURE.md          # the design + the Arcadyan auth plan
-backend/
-  src/signal_helper/
-    modem/                 # swappable adapters (Arcadyan + Mock)
-    models.py              # SignalSnapshot, ModemStatus
-    config.py              # env-driven Settings
-    cli.py                 # `signal-helper probe|serve`
-    api.py                 # FastAPI app
-  tests/                   # respx-based adapter tests
-```
+## Limitations
+- grok.com has no public API for your history. Capture depends on the JSON the website loads; if xAI changes it, update the key lists in `grok/GrokCapture.kt`. Automated access may conflict with xAI's terms.
+- Google sign-in does not work inside an app WebView. Use an email/password Grok login.
+- Transitions are fade-through-black (Media3 can't overlap clips). Audio is not faded.
