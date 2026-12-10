@@ -16,7 +16,7 @@ object PromptKit {
             Option("Wall lean", "leaning back against a wall, one knee bent"),
             Option("Seated edge", "seated on the edge of the bed, legs crossed, leaning slightly forward"),
             Option("Side recline", "reclining on her side, head propped on one hand"),
-            Option("Mirror selfie", "mirror selfie, phone held at chest height, playful smile"),
+            Option("Mirror selfie", "full-length mirror selfie, phone held at chest height, playful smile"),
             Option("Classic pinup", "classic 1950s pinup pose, hand on hip, gentle back arch, playful wink"),
             Option("Walk to camera", "walking toward the camera with a confident stride"),
             Option("Floor sit", "sitting on the floor, knees drawn up, arms wrapped around them"),
@@ -24,7 +24,7 @@ object PromptKit {
             Option("Low angle", "looking down at a slightly low camera angle, chin up"),
             Option("Chair reverse", "sitting backwards on a chair, arms folded over the backrest"),
             Option("Window light", "standing by a window, profile lit by daylight"),
-            Option("Lip bite close-up", "close-up portrait, light lip bite, direct eye contact"),
+            Option("Lip bite", "light lip bite, direct eye contact"),
             Option("Kneel upright", "kneeling upright on the bed, hands resting on her thighs, looking at camera"),
         )),
         Category("Outfit", false, listOf(
@@ -42,7 +42,7 @@ object PromptKit {
             Option("35mm candid", "35mm lens, candid documentary framing"),
             Option("Phone selfie", "front-facing phone camera look, slight wide-angle distortion"),
             Option("Top-down", "overhead top-down angle"),
-            Option("Eye level close-up", "eye-level close-up, face filling the frame"),
+            Option("Eye level", "eye-level camera height"),
             Option("Full body", "full-body framing with headroom"),
         )),
         Category("Lighting", false, listOf(
@@ -70,10 +70,13 @@ object PromptKit {
         )),
     )
 
+    const val FULL_BODY = "full-body shot, entire body in frame from head to toe, feet visible, nothing cropped"
+
     /** Builds a prompt. structured=true lays it out in the reference/subject/script/consistency sections. */
     fun compose(base: String, picks: Map<String, Set<String>>, video: Boolean, structured: Boolean, keepIdentity: Boolean): String {
         fun texts(cat: String) = categories.first { it.name == cat }.options.filter { it.label in picks[cat].orEmpty() }.map { it.text }
-        val pose = texts("Pose"); val outfit = texts("Outfit"); val cam = texts("Camera")
+        // Every pose is framed full-length so the whole body, feet included, stays in shot.
+        val pose = texts("Pose").let { if (it.isEmpty()) it else it + FULL_BODY }; val outfit = texts("Outfit"); val cam = texts("Camera")
         val light = texts("Lighting"); val motion = if (video) texts("Motion") else emptyList(); val q = texts("Quality")
         val identity = if (keepIdentity) "Keep the person identical to the reference image (face, hair, tattoos, body proportions)." else null
         if (!structured) return (listOf(base.trim()) + pose + outfit + cam + light + motion + q + listOfNotNull(identity))
