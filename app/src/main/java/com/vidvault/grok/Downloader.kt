@@ -13,7 +13,7 @@ object Downloader {
     private val http = OkHttpClient()
 
     suspend fun download(ctx: Context, url: String, id: String, folder: String): File = withContext(Dispatchers.IO) {
-        val dir = File(ctx.getExternalFilesDir(null), "library/${folder.replace(Regex("[^A-Za-z0-9_\\-:]"), "_")}").apply { mkdirs() }
+        val dir = File(ctx.getExternalFilesDir(null), "library/${folder.replace(Regex("[^A-Za-z0-9_\\-:/]"), "_")}").apply { mkdirs() }
         val out = File(dir, "$id.mp4")
         if (out.exists() && out.length() > 0) return@withContext out
         val req = Request.Builder().url(url)

@@ -165,6 +165,68 @@ class VaultViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
+    // ---- face groups --------------------------------------------------------------------
+
+    private val facePrefs = app.getSharedPreferences("faces", android.content.Context.MODE_PRIVATE)
+    val faceStrictness = MutableStateFlow(facePrefs.getFloat("strictness", 1.0f))
+    val faceGroups = MutableStateFlow<List<com.vidvault.data.FaceGroup>>(emptyList())
+    val faceProgress = MutableStateFlow<String?>(null)
+
+    private fun faceNames(): Map<String, String> =
+        facePrefs.all.filterKeys { it.startsWith("name:") }.mapKeys { it.key.removePrefix("name:") }.mapValues { it.value.toString() }
+
+    init { viewModelScope.launch { regroupFaces(moveFiles = false) } }
+
+    /** Scans videos not scanned yet (all of them with rescan=true), then regroups. */
+    fun scanFaces(rescan: Boolean = false) = viewModelScope.launch {
+        if (faceProgress.value != null) return@launch
+        val scanner = com.vidvault.media.FaceScanner(getApplication())
+        try {
+            val done = if (rescan) emptySet() else dao.scannedIds().toSet()
+            val todo = dao.allNow().filter { it.id !in done }
+            todo.forEachIndexed { i, v ->
+                faceProgress.value = "Looking for faces ${i + 1}/${todo.size}"
+                val sig = scanner.scan(listOfNotNull(refImage(v), v.thumbUrl), v.localPath)
+                dao.putFace(com.vidvault.data.FaceSig(v.id,
+                    sig?.let { com.vidvault.data.FaceGrouper.format(it.geom) }.orEmpty(),
+                    sig?.let { com.vidvault.data.FaceGrouper.format(it.hist) }.orEmpty(), sig != null))
+            }
+            faceProgress.value = "Grouping…"
+            regroupFaces(moveFiles = true).join()
+            status.value = "Found ${faceGroups.value.size} face group(s)"
+        } finally { scanner.close(); faceProgress.value = null }
+    }
+
+    fun setFaceStrictness(v: Float) {
+        faceStrictness.value = v; facePrefs.edit().putFloat("strictness", v).apply()
+        regroupFaces(moveFiles = true)
+    }
+
+    fun renameFaceGroup(g: com.vidvault.data.FaceGroup, name: String) {
+        if (name.isBlank()) return
+        facePrefs.edit().putString("name:${g.key}", name.trim()).apply()
+        regroupFaces(moveFiles = true)
+    }
+
+    /** Clusters stored signatures, re-tags videos face:<name>, and optionally files downloads into face folders. */
+    fun regroupFaces(moveFiles: Boolean) = viewModelScope.launch(kotlinx.coroutines.Dispatchers.Default) {
+        val vids = dao.allNow().associateBy { it.id }
+        val groups = com.vidvault.data.FaceGrouper.group(dao.faces().filter { it.videoId in vids },
+            vids.mapValues { it.value.createdAt }, faceStrictness.value, faceNames())
+        dao.clearFaceTags()
+        groups.forEach { g -> dao.addTags(g.ids.map { VideoTag(it, "face:" + g.name.lowercase().replace(' ', '-')) }) }
+        faceGroups.value = groups
+        if (moveFiles) groups.forEach { g ->
+            val dir = File(getApplication<Application>().getExternalFilesDir(null),
+                "library/faces/" + g.name.replace(Regex("[^A-Za-z0-9 _-]"), "_")).apply { mkdirs() }
+            g.ids.mapNotNull { vids[it] }.filter { it.userFolder == null && it.localPath != null }.forEach { v ->
+                val f = File(v.localPath!!)
+                val dest = File(dir, f.name)
+                if (f.exists() && f.parentFile != dir && f.renameTo(dest)) dao.update(v.copy(localPath = dest.absolutePath))
+            }
+        }
+    }
+
     fun toggleSelect(id: String) = selection.update { if (id in it) it - id else it + id }
     fun clearSelection() { selection.value = emptyList() }
     fun moveSelected(i: Int, d: Int) = selection.update { l ->
@@ -185,7 +247,9 @@ class VaultViewModel(app: Application) : AndroidViewModel(app) {
         var ok = 0; var fail = 0
         for (v in dao.byIds(ids)) {
             if (v.localPath != null && File(v.localPath).exists()) continue
-            val folder = v.userFolder ?: tagsOf(v.id).firstOrNull { ':' in it } ?: "unsorted"
+            val tags = tagsOf(v.id)
+            val folder = v.userFolder ?: tags.firstOrNull { it.startsWith("face:") }?.let { "faces/" + it.removePrefix("face:") }
+                ?: tags.firstOrNull { ':' in it } ?: "unsorted"
             status.value = "Downloading ${ok + fail + 1}/${ids.size}…"
             runCatching { Downloader.download(getApplication(), v.remoteUrl, v.id, folder) }
                 .onSuccess { f ->

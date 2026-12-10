@@ -17,6 +17,10 @@ fun FoldersScreen(vm: VaultViewModel, open: () -> Unit) {
     val user by vm.userFolders.collectAsState()
     val all by vm.allVideos.collectAsState()
     var expanded by remember { mutableStateOf(setOf<String>()) }
+    val faces by vm.faceGroups.collectAsState()
+    val faceProgress by vm.faceProgress.collectAsState()
+    val strict by vm.faceStrictness.collectAsState()
+    var renaming by remember { mutableStateOf<com.vidvault.data.FaceGroup?>(null) }
     fun go(f: Filters) { vm.filters.value = f; open() }
     LazyColumn(contentPadding = PaddingValues(8.dp)) {
         item { ListItem({ Text("All videos") }, leadingContent = { Icon(Icons.Default.VideoLibrary, null) },
@@ -30,8 +34,28 @@ fun FoldersScreen(vm: VaultViewModel, open: () -> Unit) {
             ListItem({ Text(u) }, leadingContent = { Icon(Icons.Default.Folder, null) },
                 trailingContent = { Text("${all.count { it.userFolder == u }}") }, modifier = Modifier.clickable { go(Filters(folder = u)) })
         } }
+        item {
+            Text("Faces", Modifier.padding(12.dp), style = MaterialTheme.typography.titleMedium)
+            Text("Groups videos by similar-looking faces, on this phone only. Downloads are filed into a folder per face.",
+                Modifier.padding(horizontal = 12.dp), style = MaterialTheme.typography.bodySmall)
+            Row(Modifier.padding(horizontal = 8.dp)) {
+                Button({ vm.scanFaces() }, enabled = faceProgress == null) { Text("Scan new videos") }
+                TextButton({ vm.scanFaces(rescan = true) }, enabled = faceProgress == null) { Text("Rescan all") }
+            }
+            faceProgress?.let { Text(it, Modifier.padding(horizontal = 12.dp), style = MaterialTheme.typography.bodySmall) }
+            Text("Matching: " + when { strict < 0.8f -> "loose"; strict > 1.2f -> "strict"; else -> "balanced" },
+                Modifier.padding(horizontal = 12.dp), style = MaterialTheme.typography.labelMedium)
+            Slider(strict, { vm.faceStrictness.value = it }, Modifier.padding(horizontal = 12.dp),
+                valueRange = 0.5f..1.6f, onValueChangeFinished = { vm.setFaceStrictness(vm.faceStrictness.value) })
+        }
+        faces.forEach { g -> item {
+            ListItem({ Text(g.name) }, leadingContent = { Icon(Icons.Default.Face, null) },
+                supportingContent = { Text("${g.ids.size} videos") },
+                trailingContent = { IconButton({ renaming = g }) { Icon(Icons.Default.Edit, "Rename") } },
+                modifier = Modifier.clickable { go(Filters(tags = setOf("face:" + g.name.lowercase().replace(' ', '-')))) })
+        } }
         item { Text("Auto folders (from prompts)", Modifier.padding(12.dp), style = MaterialTheme.typography.titleMedium) }
-        auto.forEach { (ns, tags) ->
+        auto.filterKeys { it != "face" }.forEach { (ns, tags) ->
             item {
                 ListItem({ Text(ns.replaceFirstChar { it.uppercase() }) },
                     leadingContent = { Icon(Icons.Default.AutoAwesome, null) },
@@ -43,5 +67,8 @@ fun FoldersScreen(vm: VaultViewModel, open: () -> Unit) {
                     leadingContent = { Icon(Icons.Default.FolderOpen, null) }, trailingContent = { Text("${t.n}") })
             } }
         }
+    }
+    renaming?.let { g ->
+        TextPrompt("Name this face group", g.name, { renaming = null }) { vm.renameFaceGroup(g, it); renaming = null }
     }
 }
