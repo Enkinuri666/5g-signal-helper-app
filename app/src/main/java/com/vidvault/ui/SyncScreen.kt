@@ -25,8 +25,9 @@ fun SyncScreen(vm: VaultViewModel) {
             Column(Modifier.padding(12.dp)) {
                 Text("Sign in with your Grok email and password, then open your generated media / imagine history and scroll through it. Videos are captured automatically.",
                     style = MaterialTheme.typography.bodySmall)
+                Text("Seen this session: $captured", Modifier.padding(top = 8.dp))
                 Row {
-                    Text("Seen this session: $captured", Modifier.weight(1f).padding(top = 12.dp))
+                    TextButton(onClick = { web?.loadUrl("https://grok.com/sign-in") }) { Text("Sign in") }
                     TextButton(onClick = { web?.reload() }) { Text("Reload") }
                     TextButton(onClick = { web?.loadUrl("https://grok.com/imagine") }) { Text("My media") }
                     TextButton(onClick = {
@@ -35,8 +36,12 @@ fun SyncScreen(vm: VaultViewModel) {
                 }
             }
         }
-        AndroidView(modifier = Modifier.fillMaxSize(), factory = { ctx ->
+        AndroidView(modifier = Modifier.fillMaxWidth().weight(1f), factory = { ctx ->
             WebView(ctx).apply {
+                // Without explicit MATCH_PARENT the WebView reports a 0px viewport height,
+                // and grok.com's full-height layout collapses to nothing (only the banner shows).
+                layoutParams = android.view.ViewGroup.LayoutParams(
+                    android.view.ViewGroup.LayoutParams.MATCH_PARENT, android.view.ViewGroup.LayoutParams.MATCH_PARENT)
                 settings.javaScriptEnabled = true
                 settings.domStorageEnabled = true
                 settings.mediaPlaybackRequiresUserGesture = true
