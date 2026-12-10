@@ -84,7 +84,13 @@ class Repo(ctx: Context) {
 
     /** Removes videos from VidVault (and their downloaded files). Optionally stops sync re-adding them. */
     suspend fun delete(ids: List<String>, hide: Boolean) {
-        dao.byIds(ids).forEach { v -> v.localPath?.let { File(it).delete() } }
+        val vids = dao.byIds(ids)
+        if (hide) {
+            val tags = dao.allTagsNow().groupBy({ it.videoId }, { it.tag })
+            dao.putDeletedPrompts(vids.filter { it.prompt.isNotBlank() }
+                .map { DeletedPrompt(it.id, it.prompt, tags[it.id].orEmpty().joinToString(",")) })
+        }
+        vids.forEach { v -> v.localPath?.let { File(it).delete() } }
         dao.deleteTagsFor(ids); dao.deleteVideos(ids)
         if (hide) dao.hide(ids.map { Hidden(it) })
     }
