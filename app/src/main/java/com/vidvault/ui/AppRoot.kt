@@ -17,7 +17,7 @@ private val scheme = darkColorScheme(
 enum class Tab(val label: String, val icon: androidx.compose.ui.graphics.vector.ImageVector) {
     LIBRARY("Library", Icons.Default.VideoLibrary),
     FOLDERS("Folders", Icons.Default.Folder),
-    EDITOR("Editor", Icons.Default.MovieEdit),
+    EDITOR("Editor", Icons.Default.Movie),
     SYNC("Sync", Icons.Default.Sync),
 }
 

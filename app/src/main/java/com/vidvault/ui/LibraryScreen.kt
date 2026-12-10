@@ -54,7 +54,7 @@ fun LibraryScreen(vm: VaultViewModel, openEditor: () -> Unit, openSync: () -> Un
                 Text("${sel.size} selected", Modifier.padding(start = 8.dp).weight(1f))
                 IconButton(onClick = { vm.download(sel) }) { Icon(Icons.Default.Download, "Download") }
                 IconButton(onClick = { folderPrompt = true }) { Icon(Icons.Default.CreateNewFolder, "Move to folder") }
-                IconButton(onClick = openEditor) { Icon(Icons.Default.MovieEdit, "Merge") }
+                IconButton(onClick = openEditor) { Icon(Icons.Default.Movie, "Merge") }
                 IconButton(onClick = vm::clearSelection) { Icon(Icons.Default.Close, "Clear") }
             }
         }
