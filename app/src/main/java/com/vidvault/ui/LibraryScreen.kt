@@ -31,6 +31,7 @@ fun LibraryScreen(vm: VaultViewModel, openEditor: () -> Unit, openSync: () -> Un
     var showFilters by remember { mutableStateOf(false) }
     var detail by remember { mutableStateOf<Video?>(null) }
     var folderPrompt by remember { mutableStateOf(false) }
+    var confirmDelete by remember { mutableStateOf(false) }
 
     Column(Modifier.fillMaxSize()) {
         Row(Modifier.padding(8.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -55,6 +56,7 @@ fun LibraryScreen(vm: VaultViewModel, openEditor: () -> Unit, openSync: () -> Un
                 IconButton(onClick = { vm.download(sel) }) { Icon(Icons.Default.Download, "Download") }
                 IconButton(onClick = { folderPrompt = true }) { Icon(Icons.Default.CreateNewFolder, "Move to folder") }
                 IconButton(onClick = openEditor) { Icon(Icons.Default.Movie, "Merge") }
+                IconButton(onClick = { confirmDelete = true }) { Icon(Icons.Default.Delete, "Delete", tint = MaterialTheme.colorScheme.error) }
                 IconButton(onClick = vm::clearSelection) { Icon(Icons.Default.Close, "Clear") }
             }
         }
@@ -76,6 +78,11 @@ fun LibraryScreen(vm: VaultViewModel, openEditor: () -> Unit, openSync: () -> Un
                     Box {
                         AsyncImage(v.thumbUrl ?: v.localPath, null, Modifier.fillMaxWidth().aspectRatio(16 / 9f)
                             .background(Color.Black), contentScale = ContentScale.Crop)
+                        vm.refImage(v)?.let { ref ->
+                            AsyncImage(ref, "Reference image", Modifier.align(Alignment.BottomStart).padding(4.dp)
+                                .size(40.dp).clip(RoundedCornerShape(6.dp)).border(1.dp, Color.White, RoundedCornerShape(6.dp)),
+                                contentScale = ContentScale.Crop)
+                        }
                         if (idx >= 0) Badge(Modifier.align(Alignment.TopStart).padding(4.dp)) { Text("${idx + 1}") }
                         Row(Modifier.align(Alignment.TopEnd).padding(4.dp)) {
                             if (v.favorite) Icon(Icons.Default.Star, null, tint = Color(0xFFF2B880))
@@ -91,6 +98,7 @@ fun LibraryScreen(vm: VaultViewModel, openEditor: () -> Unit, openSync: () -> Un
 
     if (showFilters) ModalBottomSheet(onDismissRequest = { showFilters = false }) { FilterPanel(vm, f) }
     detail?.let { v -> DetailDialog(vm, v) { detail = null } }
+    if (confirmDelete) DeleteConfirm(sel.size, { confirmDelete = false }) { vm.delete(sel); confirmDelete = false }
     if (folderPrompt) TextPrompt("Move to folder", "Folder name (blank = none)", { folderPrompt = false }) {
         vm.setFolder(sel, it); folderPrompt = false
     }
@@ -149,6 +157,8 @@ private fun FilterPanel(vm: VaultViewModel, f: Filters) {
             TextButton(onClick = { set(Filters(query = f.query)) }) { Text("Reset filters") }
             TextButton(onClick = { confirm = true }) { Text("Clear library…", color = MaterialTheme.colorScheme.error) }
         }
+        val hidden by vm.hiddenCount.collectAsState()
+        if (hidden > 0) TextButton(onClick = { vm.restoreDeleted() }) { Text("Restore $hidden deleted video(s) on next sync") }
         if (confirm) AlertDialog(onDismissRequest = { confirm = false },
             title = { Text("Clear library?") },
             text = { Text("Removes all videos and tags from VidVault. Downloaded files stay on the device; your Grok account is not touched.") },
