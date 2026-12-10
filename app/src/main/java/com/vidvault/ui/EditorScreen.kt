@@ -30,7 +30,40 @@ fun EditorScreen(vm: VaultViewModel) {
     var preview by remember { mutableStateOf<String?>(null) }
     var naming by remember { mutableStateOf(false) }
 
+    val suggestions by vm.suggestions.collectAsState()
+    val autoProgress by vm.mergeProgress.collectAsState()
+    var showSuggestions by remember { mutableStateOf(true) }
+
     Column(Modifier.fillMaxSize().padding(8.dp)) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text("Suggested merges (${suggestions.size})", Modifier.weight(1f), style = MaterialTheme.typography.titleMedium)
+            TextButton({ showSuggestions = !showSuggestions }) { Text(if (showSuggestions) "Hide" else "Show") }
+        }
+        autoProgress?.let { Text(it, style = MaterialTheme.typography.bodySmall); LinearProgressIndicator(Modifier.fillMaxWidth()) }
+        if (showSuggestions) {
+            if (suggestions.isEmpty()) Text("No groups yet. Sync more videos; clips from the same reference image or with similar prompts are grouped.",
+                style = MaterialTheme.typography.bodySmall)
+            androidx.compose.foundation.lazy.LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                items(suggestions.size) { i ->
+                    val sg = suggestions[i]
+                    val first = all.firstOrNull { it.id == sg.ids.first() }
+                    Card(Modifier.width(220.dp)) {
+                        Column(Modifier.padding(8.dp)) {
+                            coil.compose.AsyncImage(first?.thumbUrl ?: first?.localPath, null,
+                                Modifier.fillMaxWidth().height(100.dp), contentScale = androidx.compose.ui.layout.ContentScale.Crop)
+                            Text(sg.reason, style = MaterialTheme.typography.labelMedium)
+                            Text(first?.prompt.orEmpty(), maxLines = 2, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.bodySmall)
+                            if (sg.totalMs > 0) Text("≈ ${sg.totalMs / 1000}s total", style = MaterialTheme.typography.labelSmall)
+                            Row {
+                                Button({ vm.autoMerge(sg) }, enabled = autoProgress == null && progress == null) { Text("Merge now") }
+                                TextButton({ vm.loadIntoEditor(sg) }) { Text("Edit") }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        HorizontalDivider(Modifier.padding(vertical = 8.dp))
         Text("Merge (${clips.size} clips)", style = MaterialTheme.typography.titleLarge)
         Text("Select clips in the Library (long-press). Reorder, trim, then export. Smooth fades are added at every cut automatically.",
             style = MaterialTheme.typography.bodySmall)

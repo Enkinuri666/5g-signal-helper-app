@@ -12,7 +12,11 @@ import kotlinx.coroutines.flow.*
 import kotlinx.coroutines.launch
 import java.io.File
 
-enum class Sort { NEWEST, OLDEST, PROMPT_AZ, LONGEST }
+enum class Sort(val label: String) {
+    NEWEST("Date: newest first"), OLDEST("Date: oldest first"),
+    LONGEST("Length: longest first"), SHORTEST("Length: shortest first"),
+    PROMPT_AZ("Prompt: A–Z"),
+}
 enum class DlFilter { ALL, DOWNLOADED, ONLINE }
 
 data class Filters(
@@ -26,6 +30,7 @@ data class Filters(
     val fromMs: Long? = null,
 )
 
+@OptIn(kotlinx.coroutines.FlowPreview::class)
 class VaultViewModel(app: Application) : AndroidViewModel(app) {
     private val repo = (app as VidVaultApp).repo
     private val dao = repo.dao
@@ -54,6 +59,8 @@ class VaultViewModel(app: Application) : AndroidViewModel(app) {
                 Sort.OLDEST -> l.sortedBy { it.createdAt }
                 Sort.PROMPT_AZ -> l.sortedBy { it.prompt.lowercase() }
                 Sort.LONGEST -> l.sortedByDescending { it.durationMs }
+                // Unknown lengths (0) go last either way.
+                Sort.SHORTEST -> l.sortedWith(compareBy<Video> { it.durationMs == 0L }.thenBy { it.durationMs })
             }
         }
     }.stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
@@ -74,6 +81,7 @@ class VaultViewModel(app: Application) : AndroidViewModel(app) {
         if (r.added.isNotEmpty()) log("added ${r.added.size} of your video(s)")
         r.note?.let(log)
         if (r.added.isNotEmpty() && repo.autoDownload) downloadQueue.send(r.added)
+        if (r.added.isNotEmpty() && !repo.autoDownload) probeMissingLengths()
     }
 
     val autoDownload = MutableStateFlow(repo.autoDownload)
@@ -103,6 +111,58 @@ class VaultViewModel(app: Application) : AndroidViewModel(app) {
 
     fun clearLibrary() = viewModelScope.launch {
         repo.delete(dao.allNow().map { it.id }, hide = false); selection.value = emptyList(); status.value = "Library cleared"
+    }
+
+    /** Selects every video currently shown (after search and filters), keeping existing order first. */
+    fun selectAllVisible() = selection.update { cur -> cur + visible.value.map { it.id }.filter { it !in cur } }
+
+    // ---- merge suggestions --------------------------------------------------------------
+
+    val suggestions = combine(allVideos, tagMap, imageMap) { vs, _, _ ->
+        com.vidvault.data.Suggester.suggest(vs, ::tagsOf, ::refImage)
+    }.debounce(500).flowOn(kotlinx.coroutines.Dispatchers.Default).stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
+
+    val mergeProgress = MutableStateFlow<String?>(null)
+
+    /** Downloads whatever is missing, then merges the suggestion with automatic transitions and saves it. */
+    fun autoMerge(s: com.vidvault.data.Suggestion) = viewModelScope.launch {
+        if (mergeProgress.value != null) return@launch
+        try {
+            mergeProgress.value = "Downloading clips…"
+            download(s.ids).join()
+            val vids = videos(s.ids).filter { it.localPath != null && File(it.localPath).exists() }
+            if (vids.size < 2) { status.value = "Couldn't download enough clips to merge"; return@launch }
+            val clips = vids.map { v ->
+                val d = v.durationMs.takeIf { it > 0 } ?: probeDuration(File(v.localPath!!))
+                com.vidvault.media.Clip(File(v.localPath!!), 0, d)
+            }
+            val name = "vidvault_auto_" + java.text.SimpleDateFormat("yyyyMMdd_HHmmss", java.util.Locale.US).format(java.util.Date())
+            com.vidvault.media.Merger.merge(getApplication(), clips, name) { mergeProgress.value = "Merging $it%" }
+            status.value = "Saved $name.mp4 to Movies/VidVault"
+        } catch (e: Exception) {
+            status.value = "Merge failed: ${e.message}"
+        } finally { mergeProgress.value = null }
+    }
+
+    fun loadIntoEditor(s: com.vidvault.data.Suggestion) { selection.value = s.ids }
+
+    // ---- lengths for videos not downloaded yet --------------------------------------------
+
+    /** Reads each online video's length from its header so length sorting works before download. */
+    fun probeMissingLengths() = viewModelScope.launch(kotlinx.coroutines.Dispatchers.IO) {
+        for (v in dao.allNow().filter { it.durationMs == 0L && it.localPath == null }) {
+            val d = runCatching {
+                android.media.MediaMetadataRetriever().use { r ->
+                    val cookie = android.webkit.CookieManager.getInstance().getCookie(v.remoteUrl).orEmpty()
+                    r.setDataSource(v.remoteUrl, mapOf("Cookie" to cookie, "Referer" to "https://grok.com/"))
+                    r.extractMetadata(android.media.MediaMetadataRetriever.METADATA_KEY_DURATION)!!.toLong()
+                }
+            }.getOrDefault(0L)
+            if (d > 0) {
+                dao.byId(v.id)?.let { cur -> dao.update(cur.copy(durationMs = d)) }
+                dao.addTags(com.vidvault.data.Tagger.tags("", d).map { VideoTag(v.id, it) })
+            }
+        }
     }
 
     fun toggleSelect(id: String) = selection.update { if (id in it) it - id else it + id }
