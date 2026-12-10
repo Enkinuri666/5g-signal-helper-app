@@ -3,38 +3,76 @@ package com.vidvault.data
 import android.content.Context
 import com.vidvault.grok.Captured
 import com.vidvault.grok.GrokCapture
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import java.io.File
+
+data class IngestResult(val added: List<String>, val note: String?)
 
 class Repo(ctx: Context) {
     val dao = AppDb.get(ctx).dao()
+    private val prefs = ctx.getSharedPreferences("vidvault", Context.MODE_PRIVATE)
+    private val lock = Mutex()
 
-    /** Adds new videos from your assets, stores image assets, and enriches existing videos from posts. Returns new-video count. */
-    suspend fun ingest(c: Captured): Int {
+    /** Your grok.com account id(s), learned from your own uploaded assets. */
+    var myIds: Set<String>
+        get() = prefs.getStringSet("myIds", emptySet()).orEmpty()
+        private set(v) { prefs.edit().putStringSet("myIds", v).apply() }
+
+    var autoDownload: Boolean
+        get() = prefs.getBoolean("autoDownload", true)
+        set(v) { prefs.edit().putBoolean("autoDownload", v).apply() }
+
+    /**
+     * Adds your videos. Posts are only added when they carry your account id; posts from
+     * anyone else (the public showcase) are used solely to fill in details of videos you own.
+     */
+    suspend fun ingest(c: Captured): IngestResult = lock.withLock {
+        if (c.myIds.isNotEmpty()) myIds = myIds + c.myIds
         if (c.images.isNotEmpty()) dao.putImages(c.images.map { ImageAsset(it.key, it.value) })
         val hidden = dao.hiddenIds().toSet()
-        var added = 0
+        val added = mutableListOf<String>()
+
         for (cv in c.videos) {
             if (cv.id in hidden) continue
             val v = Video(cv.id, cv.url, cv.thumb, cv.prompt, cv.createdAt,
                 enhancedPrompt = cv.enhancedPrompt, refImageUrl = cv.refImageUrl, refAssetId = cv.refAssetId, raw = cv.raw)
-            if (dao.insertNew(v) != -1L) { added++; retag(v) }
+            if (dao.insertNew(v) != -1L) { added += v.id; retag(v) }
         }
+
+        var notMine = 0
+        var note: String? = null
         if (c.posts.isNotEmpty()) {
-            val all = dao.allNow()
+            val me = myIds
+            if (me.isEmpty()) note = "Account id not known yet: tap Sync all again"
+            val all = dao.allNow().associateBy { it.id }.toMutableMap()
             for (p in c.posts) {
-                val match = all.firstOrNull { v ->
-                    v.id in p.ids || (p.mediaUrl != null && (v.remoteUrl == p.mediaUrl ||
-                        GrokCapture.assetIdIn(v.remoteUrl)?.let { it in p.ids } == true))
-                } ?: continue
-                val upd = match.copy(
-                    prompt = match.prompt.ifBlank { p.prompt.orEmpty() },
-                    enhancedPrompt = match.enhancedPrompt ?: p.enhancedPrompt,
-                    refImageUrl = match.refImageUrl ?: p.refImageUrl,
-                )
-                if (upd != match) { dao.update(upd); retag(upd) }
+                val existing = all.values.firstOrNull { v ->
+                    v.id in p.ids || v.remoteUrl == p.mediaUrl || GrokCapture.assetIdIn(v.remoteUrl)?.let { it in p.ids } == true
+                }
+                if (existing != null) {
+                    val upd = existing.copy(
+                        remoteUrl = if (p.mediaUrl != null && existing.localPath == null) p.mediaUrl else existing.remoteUrl,
+                        prompt = existing.prompt.ifBlank { p.prompt.orEmpty() },
+                        enhancedPrompt = existing.enhancedPrompt ?: p.enhancedPrompt,
+                        refImageUrl = existing.refImageUrl ?: p.refImageUrl,
+                        thumbUrl = existing.thumbUrl ?: p.thumb,
+                    )
+                    if (upd != existing) { dao.update(upd); retag(upd); all[upd.id] = upd }
+                    continue
+                }
+                val mine = me.isNotEmpty() && p.owners.any { it in me }
+                if (!mine) { notMine++; continue }
+                val id = p.id ?: continue
+                if (id in hidden || p.mediaUrl == null) continue
+                val v = Video(id, p.mediaUrl, p.thumb, p.prompt.orEmpty(),
+                    if (p.createdAt > 0) p.createdAt else System.currentTimeMillis(),
+                    enhancedPrompt = p.enhancedPrompt, refImageUrl = p.refImageUrl, raw = p.raw)
+                if (dao.insertNew(v) != -1L) { added += id; retag(v); all[id] = v }
             }
         }
-        return added
+        if (notMine > 0 && note == null) note = "skipped $notMine video(s) not made by you"
+        IngestResult(added, note)
     }
 
     private suspend fun retag(v: Video) {

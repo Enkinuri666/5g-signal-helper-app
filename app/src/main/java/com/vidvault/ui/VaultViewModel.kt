@@ -68,9 +68,20 @@ class VaultViewModel(app: Application) : AndroidViewModel(app) {
     val userFolders = allVideos.map { vs -> vs.mapNotNull { it.userFolder }.distinct().sorted() }
         .stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
 
-    fun ingest(c: Captured) = viewModelScope.launch {
-        val n = repo.ingest(c); if (n > 0) status.value = "Added $n new video(s)"
+    /** Ingests captured data; new videos are downloaded right away when auto-download is on. */
+    fun ingest(c: Captured, log: (String) -> Unit = {}) = viewModelScope.launch {
+        val r = repo.ingest(c)
+        if (r.added.isNotEmpty()) log("added ${r.added.size} of your video(s)")
+        r.note?.let(log)
+        if (r.added.isNotEmpty() && repo.autoDownload) downloadQueue.send(r.added)
     }
+
+    val autoDownload = MutableStateFlow(repo.autoDownload)
+    fun setAutoDownload(on: Boolean) { repo.autoDownload = on; autoDownload.value = on }
+
+    /** Serialises downloads so batches from several sync pages don't run in parallel. */
+    private val downloadQueue = kotlinx.coroutines.channels.Channel<List<String>>(kotlinx.coroutines.channels.Channel.UNLIMITED)
+    init { viewModelScope.launch { for (ids in downloadQueue) download(ids).join() } }
 
     private val imageMap = dao.images().map { l -> l.associate { it.id to it.url } }
         .stateIn(viewModelScope, SharingStarted.Eagerly, emptyMap())

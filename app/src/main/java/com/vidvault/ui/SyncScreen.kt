@@ -32,12 +32,17 @@ fun SyncScreen(vm: VaultViewModel) {
             Column(Modifier.padding(12.dp)) {
                 Text("Sign in with your Grok email and password, then tap Sync all.",
                     style = MaterialTheme.typography.bodySmall)
-                Text("Your videos found this session: $captured" + (log.lastOrNull()?.let { "  ·  $it" } ?: ""),
+                Text("Videos seen this session: $captured" + (log.lastOrNull()?.let { "  ·  $it" } ?: ""),
                     Modifier.padding(top = 8.dp), style = MaterialTheme.typography.bodySmall)
+                val auto by vm.autoDownload.collectAsState()
+                Row(verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
+                    Switch(auto, vm::setAutoDownload)
+                    Text("  Auto-download new videos (HD, with audio)", style = MaterialTheme.typography.bodySmall)
+                }
                 Row(Modifier.horizontalScroll(rememberScrollState())) {
                     Button(onClick = { addLog("Syncing…"); web?.evaluateJavascript(GrokCapture.SYNC_JS, null) }) { Text("Sync all") }
                     TextButton(onClick = { web?.loadUrl("https://grok.com/sign-in") }) { Text("Sign in") }
-                    TextButton(onClick = { web?.loadUrl("https://grok.com/imagine") }) { Text("My media") }
+                    TextButton(onClick = { web?.loadUrl("https://grok.com/imagine/favorites") }) { Text("My media") }
                     TextButton(onClick = { web?.reload() }) { Text("Reload") }
                     TextButton(onClick = { showLog = true }) { Text("Log") }
                     TextButton(onClick = {
@@ -69,10 +74,10 @@ fun SyncScreen(vm: VaultViewModel) {
                         post {
                             addLog(when {
                                 GrokCapture.isAssets(url) -> "${c.videos.size} video(s), ${c.images.size} image(s) ← $path"
-                                else -> "${c.posts.size} post detail(s) for matching ← $path"
+                                else -> "${c.posts.size} video post(s) ← $path"
                             })
-                            captured += c.videos.size
-                            vm.ingest(c)
+                            captured += c.videos.size + c.posts.size
+                            vm.ingest(c) { addLog(it) }
                         }
                     }
                     @JavascriptInterface fun onLog(s: String) { post { addLog(s) } }

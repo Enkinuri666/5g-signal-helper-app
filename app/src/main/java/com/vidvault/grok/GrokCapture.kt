@@ -17,12 +17,19 @@ data class CapturedVideo(
 )
 
 /** Prompt / reference image details found in a media post, used only to enrich videos you already own. */
+/** A video found in a media post. Only kept if its owner is you (see Repo.ingest). */
 data class PostInfo(
     val ids: Set<String>,
     val mediaUrl: String?,
     val prompt: String?,
     val enhancedPrompt: String?,
     val refImageUrl: String?,
+    val id: String? = null,
+    val thumb: String? = null,
+    val createdAt: Long = 0,
+    /** userId fields and the users/<id>/ path segment of the media URL. */
+    val owners: Set<String> = emptySet(),
+    val raw: String? = null,
 )
 
 data class Captured(
@@ -30,6 +37,8 @@ data class Captured(
     /** Your own image assets: asset id -> URL. Used to resolve reference images. */
     val images: Map<String, String> = emptyMap(),
     val posts: List<PostInfo> = emptyList(),
+    /** Account ids seen on your own (uploaded) assets — identifies you. */
+    val myIds: Set<String> = emptySet(),
 )
 
 /**
@@ -96,15 +105,20 @@ object GrokCapture {
           }
           for (const m of ['image/jpeg','image/png','image/webp']) await pageAssets(m);
           await pageAssets('video/mp4');
-          let cursor = null, pages = 0;
-          do {
-            const body = {limit: 40, filter: {source: 'MEDIA_POST_SOURCE_LIKED'}}; if (cursor) body.cursor = cursor;
-            let r; try { r = await fetch('/rest/media/post/list', {method:'POST', credentials:'include',
-                headers:{'content-type':'application/json'}, body: JSON.stringify(body)}); } catch(e) { break; }
-            if (!r.ok) break;
-            let j = {}; try { j = await r.json(); } catch(e) { break; }
-            cursor = j.nextCursor || j.cursor || null; pages++;
-          } while (cursor && pages < 100);
+          // Your generations live in the post lists; non-owned posts are filtered out in the app.
+          for (const flt of [{source:'MEDIA_POST_SOURCE_LIKED'}, {}]) {
+            let cursor = null, pages = 0, n = 0;
+            do {
+              const body = {limit: 40, filter: flt}; if (cursor) body.cursor = cursor;
+              let r; try { r = await fetch('/rest/media/post/list', {method:'POST', credentials:'include',
+                  headers:{'content-type':'application/json'}, body: JSON.stringify(body)}); } catch(e) { break; }
+              if (!r.ok) { Android.onLog('posts -> HTTP ' + r.status); break; }
+              let j = {}; try { j = await r.json(); } catch(e) { break; }
+              n += (j.posts || []).length;
+              cursor = j.nextCursor || j.cursor || null; pages++;
+            } while (cursor && pages < 200);
+            Android.onLog('posts ' + JSON.stringify(flt) + ': ' + n + ' in ' + pages + ' page(s)');
+          }
           Android.onLog('Sync finished');
         })();
     """.trimIndent()
@@ -120,7 +134,9 @@ object GrokCapture {
     private fun parseAssets(root: Any): Captured {
         val videos = mutableListOf<CapturedVideo>()
         val images = mutableMapOf<String, String>()
+        val myIds = mutableSetOf<String>()
         objects(root).forEach { o ->
+            owners(o, first(o, urlKeys)).let(myIds::addAll)
             val mime = (o.optString("mimeType") + o.optString("contentType")).lowercase()
             if (o.optBoolean("isDeleted", false)) return@forEach
             val id = first(o, idKeys) ?: return@forEach
@@ -140,35 +156,53 @@ object GrokCapture {
                 )
             }
         }
-        return Captured(videos = videos, images = images)
+        return Captured(videos = videos, images = images, myIds = myIds)
     }
 
     // ---- posts (enrichment only) ----------------------------------------------------------
 
     private fun parsePosts(root: Any): List<PostInfo> {
         val out = mutableListOf<PostInfo>()
-        fun visit(o: JSONObject, parentImage: String?, parentPrompt: String?) {
-            val media = first(o, listOf("mediaUrl", "hdMediaUrl", "url"))?.let(::absolute)
+        fun visit(o: JSONObject, parentImage: String?, parentPrompt: String?, parentOwners: Set<String>) {
+            // Best quality first: HD file if Grok offers one.
+            val media = first(o, listOf("hdMediaUrl", "mediaUrl", "videoUrl", "url"))?.let(::absolute)
             val type = (o.optString("mediaType") + o.optString("mimeType")).lowercase()
             val isVideo = "video" in type || media?.contains(".mp4") == true
             val prompt = first(o, listOf("originalPrompt", "prompt")) ?: parentPrompt
-            if (isVideo) {
-                val ids = listOfNotNull(first(o, listOf("id", "postId", "assetId")), first(o, listOf("assetId")))
-                    .toMutableSet()
-                media?.let { assetIdIn(it)?.let(ids::add) }
+            val myOwners = owners(o, media).ifEmpty { parentOwners }
+            if (isVideo && media != null) {
+                val id = first(o, listOf("id", "postId", "assetId")) ?: assetIdIn(media) ?: media.hashCode().toString()
+                val ids = setOfNotNull(id, first(o, listOf("assetId")), assetIdIn(media))
                 out += PostInfo(ids, media, prompt, deepFirst(o, enhancedKeys),
-                    deepImageRef(o, emptySet()) ?: parentImage)
+                    deepImageRef(o, emptySet()) ?: parentImage,
+                    id = id,
+                    thumb = first(o, thumbKeys)?.let(::absolute) ?: parentImage,
+                    createdAt = parseTime(first(o, timeKeys)),
+                    owners = myOwners,
+                    raw = o.toString(2).take(20_000))
             }
             val myImage = if (!isVideo) media else parentImage
             for (k in listOf("childPosts", "children", "videos", "posts")) {
                 val arr = o.optJSONArray(k) ?: continue
-                for (i in 0 until arr.length()) arr.optJSONObject(i)?.let { visit(it, myImage, prompt) }
+                for (i in 0 until arr.length()) arr.optJSONObject(i)?.let { visit(it, myImage, prompt, myOwners) }
             }
         }
-        val arr = (root as? JSONObject)?.optJSONArray("posts") ?: (root as? JSONArray) ?: return out
-        for (i in 0 until arr.length()) arr.optJSONObject(i)?.let { visit(it, null, null) }
-        (root as? JSONObject)?.optJSONObject("post")?.let { visit(it, null, null) }
+        val arr = (root as? JSONObject)?.optJSONArray("posts") ?: (root as? JSONArray) ?: JSONArray()
+        for (i in 0 until arr.length()) arr.optJSONObject(i)?.let { visit(it, null, null, emptySet()) }
+        (root as? JSONObject)?.optJSONObject("post")?.let { visit(it, null, null, emptySet()) }
         return out
+    }
+
+    private val uidInPath = Regex("users/([0-9a-fA-F-]{16,})/")
+
+    /** Who an item belongs to: explicit user-id fields plus the users/<id>/ segment of its URL. */
+    private fun owners(o: JSONObject, url: String?): Set<String> {
+        val ids = mutableSetOf<String>()
+        listOf("userId", "ownerId", "creatorId", "authorId", "uid").forEach { k ->
+            o.optString(k).takeIf { it.isNotBlank() && it != "null" }?.let(ids::add)
+        }
+        url?.let { u -> uidInPath.find(u)?.groupValues?.get(1)?.let(ids::add) }
+        return ids
     }
 
     /** Asset URLs look like .../users/<uid>/generated/<assetId>/generated_video.mp4 */
