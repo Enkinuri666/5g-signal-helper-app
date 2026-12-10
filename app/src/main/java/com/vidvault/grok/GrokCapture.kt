@@ -24,13 +24,15 @@ object GrokCapture {
     val HOOK_JS = """
         (function(){
           if (window.__vvHooked) return; window.__vvHooked = true;
-          function send(t){ try{ if(t && (t[0]=='{'||t[0]=='[')) Android.onJson(t); }catch(e){} }
+          function send(t){ try{ if(t && t.length < 5000000 && (t[0]=='{'||t[0]=='[')) Android.onJson(t); }catch(e){} }
           const f = window.fetch;
           window.fetch = function(){ return f.apply(this, arguments).then(function(r){
-            try{ r.clone().text().then(send); }catch(e){} return r; }); };
+            try{ var ct = r.headers.get('content-type') || '';
+                 if (ct.indexOf('json') >= 0) r.clone().text().then(send).catch(function(){}); }catch(e){}
+            return r; }); };
           const o = XMLHttpRequest.prototype.open;
           XMLHttpRequest.prototype.open = function(){
-            this.addEventListener('load', function(){ try{ send(this.responseText); }catch(e){} });
+            this.addEventListener('load', function(){ try{ if(this.responseType===''||this.responseType==='text') send(this.responseText); }catch(e){} });
             return o.apply(this, arguments); };
           // Also scan <video> tags already on the page (fallback).
           setInterval(function(){
