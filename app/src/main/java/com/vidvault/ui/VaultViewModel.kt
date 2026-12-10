@@ -227,6 +227,45 @@ class VaultViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
+    // ---- prompt studio ------------------------------------------------------------------
+
+    data class PromptEntry(val prompt: String, val enhanced: String?, val ids: List<String>, val favs: Int, val downloaded: Int, val thumb: String?)
+    data class TagInsight(val tag: String, val kept: Int, val favs: Int, val deleted: Int) {
+        /** Share of uses that you kept, with favourites counting double. */
+        val score get() = (kept + favs).toFloat() / (kept + favs + deleted * 2).coerceAtLeast(1)
+    }
+
+    val promptLibrary = allVideos.map { vs ->
+        vs.filter { it.prompt.isNotBlank() }.groupBy { it.prompt.trim() }.map { (p, g) ->
+            PromptEntry(p, g.firstNotNullOfOrNull { it.enhancedPrompt }, g.map { it.id }, g.count { it.favorite },
+                g.count { it.localPath != null }, g.firstNotNullOfOrNull { it.thumbUrl })
+        }.sortedWith(compareByDescending<PromptEntry> { it.favs }.thenByDescending { it.ids.size })
+    }.flowOn(kotlinx.coroutines.Dispatchers.Default).stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
+
+    val insights = combine(allVideos, tagMap, dao.deletedPrompts()) { vs, tm, del ->
+        val kept = mutableMapOf<String, Int>(); val favs = mutableMapOf<String, Int>(); val gone = mutableMapOf<String, Int>()
+        vs.forEach { v -> tm[v.id].orEmpty().forEach { t -> kept.merge(t, 1, Int::plus); if (v.favorite) favs.merge(t, 1, Int::plus) } }
+        del.forEach { d -> d.tags.split(',').filter { it.isNotBlank() }.forEach { gone.merge(it, 1, Int::plus) } }
+        (kept.keys + gone.keys).filterNot { it.startsWith("face:") || it.startsWith("length:") }
+            .map { TagInsight(it, kept[it] ?: 0, favs[it] ?: 0, gone[it] ?: 0) }
+            .filter { it.kept + it.deleted >= 3 }
+    }.flowOn(kotlinx.coroutines.Dispatchers.Default).stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
+
+    private val studioPrefs = app.getSharedPreferences("studio", android.content.Context.MODE_PRIVATE)
+    val templates = MutableStateFlow(com.vidvault.data.PromptKit.fromJson(studioPrefs.getString("templates", null)))
+    fun saveTemplate(t: com.vidvault.data.PromptKit.Template) {
+        templates.value = templates.value.filter { it.name != t.name } + t
+        studioPrefs.edit().putString("templates", com.vidvault.data.PromptKit.toJson(templates.value)).apply()
+        status.value = "Saved template \"${t.name}\""
+    }
+    fun deleteTemplate(name: String) {
+        templates.value = templates.value.filter { it.name != name }
+        studioPrefs.edit().putString("templates", com.vidvault.data.PromptKit.toJson(templates.value)).apply()
+    }
+
+    /** Text handed from the library to the composer. */
+    val composerSeed = MutableStateFlow<String?>(null)
+
     fun toggleSelect(id: String) = selection.update { if (id in it) it - id else it + id }
     fun clearSelection() { selection.value = emptyList() }
     fun moveSelected(i: Int, d: Int) = selection.update { l ->

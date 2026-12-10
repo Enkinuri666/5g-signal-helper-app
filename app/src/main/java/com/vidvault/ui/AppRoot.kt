@@ -18,6 +18,7 @@ enum class Tab(val label: String, val icon: androidx.compose.ui.graphics.vector.
     LIBRARY("Library", Icons.Default.VideoLibrary),
     FOLDERS("Folders", Icons.Default.Folder),
     EDITOR("Editor", Icons.Default.Movie),
+    PROMPTS("Prompts", Icons.Default.EditNote),
     SYNC("Sync", Icons.Default.Sync),
 }
 
@@ -45,6 +46,7 @@ fun AppRoot() = MaterialTheme(colorScheme = scheme) {
                 Tab.LIBRARY -> LibraryScreen(vm, openEditor = { tab = Tab.EDITOR }, openSync = { tab = Tab.SYNC })
                 Tab.FOLDERS -> FoldersScreen(vm) { tab = Tab.LIBRARY }
                 Tab.EDITOR -> EditorScreen(vm)
+                Tab.PROMPTS -> PromptsScreen(vm, openLibrary = { tab = Tab.LIBRARY })
                 Tab.SYNC -> SyncScreen(vm)
             }
         }
