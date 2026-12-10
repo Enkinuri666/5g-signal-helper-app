@@ -15,7 +15,19 @@ data class Video(
     val localPath: String? = null,
     val favorite: Boolean = false,
     val userFolder: String? = null,
+    val enhancedPrompt: String? = null,
+    val refImageUrl: String? = null,
+    val refAssetId: String? = null,
+    val raw: String? = null,
 )
+
+/** Your own image assets on grok.com, used to resolve a video's reference image. */
+@Entity(tableName = "images")
+data class ImageAsset(@PrimaryKey val id: String, val url: String)
+
+/** Videos you deleted from VidVault; sync never brings these back. */
+@Entity(tableName = "hidden")
+data class Hidden(@PrimaryKey val id: String)
 
 @Entity(tableName = "tags", primaryKeys = ["videoId", "tag"], indices = [Index("tag")])
 data class VideoTag(val videoId: String, val tag: String, val auto: Boolean = true)
@@ -50,17 +62,33 @@ interface VideoDao {
     @Query("DELETE FROM tags WHERE videoId = :id AND tag = :tag")
     suspend fun removeTag(id: String, tag: String)
 
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun putImages(i: List<ImageAsset>)
+
+    @Query("SELECT * FROM images") fun images(): Flow<List<ImageAsset>>
+
+    @Query("SELECT id FROM hidden") suspend fun hiddenIds(): List<String>
+    @Query("SELECT COUNT(*) FROM hidden") fun hiddenCount(): Flow<Int>
+    @Insert(onConflict = OnConflictStrategy.IGNORE) suspend fun hide(h: List<Hidden>)
+    @Query("DELETE FROM hidden") suspend fun clearHidden()
+
+    @Query("DELETE FROM videos WHERE id IN (:ids)") suspend fun deleteVideos(ids: List<String>)
+    @Query("DELETE FROM tags WHERE videoId IN (:ids)") suspend fun deleteTagsFor(ids: List<String>)
+    @Query("DELETE FROM tags WHERE videoId = :id AND auto = 1") suspend fun clearAutoTags(id: String)
+
+    @Query("SELECT * FROM videos") suspend fun allNow(): List<Video>
+
     @Query("DELETE FROM videos") suspend fun clearVideos()
     @Query("DELETE FROM tags") suspend fun clearTags()
 }
 
-@Database(entities = [Video::class, VideoTag::class], version = 1)
+@Database(entities = [Video::class, VideoTag::class, ImageAsset::class, Hidden::class], version = 2)
 abstract class AppDb : RoomDatabase() {
     abstract fun dao(): VideoDao
     companion object {
         @Volatile private var inst: AppDb? = null
         fun get(c: Context) = inst ?: synchronized(this) {
-            inst ?: Room.databaseBuilder(c, AppDb::class.java, "vidvault.db").build().also { inst = it }
+            inst ?: Room.databaseBuilder(c, AppDb::class.java, "vidvault.db").fallbackToDestructiveMigration().build().also { inst = it }
         }
     }
 }

@@ -6,7 +6,7 @@ import androidx.lifecycle.viewModelScope
 import com.vidvault.VidVaultApp
 import com.vidvault.data.Video
 import com.vidvault.data.VideoTag
-import com.vidvault.grok.CapturedVideo
+import com.vidvault.grok.Captured
 import com.vidvault.grok.Downloader
 import kotlinx.coroutines.flow.*
 import kotlinx.coroutines.launch
@@ -68,12 +68,30 @@ class VaultViewModel(app: Application) : AndroidViewModel(app) {
     val userFolders = allVideos.map { vs -> vs.mapNotNull { it.userFolder }.distinct().sorted() }
         .stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
 
-    fun ingest(items: List<CapturedVideo>) = viewModelScope.launch {
-        val n = repo.ingest(items); if (n > 0) status.value = "Added $n new video(s)"
+    fun ingest(c: Captured) = viewModelScope.launch {
+        val n = repo.ingest(c); if (n > 0) status.value = "Added $n new video(s)"
+    }
+
+    private val imageMap = dao.images().map { l -> l.associate { it.id to it.url } }
+        .stateIn(viewModelScope, SharingStarted.Eagerly, emptyMap())
+
+    /** The image a video was generated from, if known. */
+    fun refImage(v: Video): String? = v.refImageUrl ?: v.refAssetId?.let { imageMap.value[it] }
+
+    val hiddenCount = dao.hiddenCount().stateIn(viewModelScope, SharingStarted.Eagerly, 0)
+
+    fun delete(ids: List<String>) = viewModelScope.launch {
+        repo.delete(ids, hide = true)
+        selection.update { it - ids.toSet() }
+        status.value = "Deleted ${ids.size} video(s)"
+    }
+
+    fun restoreDeleted() = viewModelScope.launch {
+        dao.clearHidden(); status.value = "Deleted videos will come back on the next Sync all"
     }
 
     fun clearLibrary() = viewModelScope.launch {
-        dao.clearTags(); dao.clearVideos(); selection.value = emptyList(); status.value = "Library cleared"
+        repo.delete(dao.allNow().map { it.id }, hide = false); selection.value = emptyList(); status.value = "Library cleared"
     }
 
     fun toggleSelect(id: String) = selection.update { if (id in it) it - id else it + id }
