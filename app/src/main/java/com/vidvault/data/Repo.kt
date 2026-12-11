@@ -7,7 +7,7 @@ import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import java.io.File
 
-data class IngestResult(val added: List<String>, val note: String?)
+data class IngestResult(val added: List<String>, val note: String?, val skipped: Int = 0)
 
 class Repo(ctx: Context) {
     val dao = AppDb.get(ctx).dao()
@@ -71,8 +71,7 @@ class Repo(ctx: Context) {
                 if (dao.insertNew(v) != -1L) { added += id; retag(v); all[id] = v }
             }
         }
-        if (notMine > 0 && note == null) note = "skipped $notMine video(s) not made by you"
-        IngestResult(added, note)
+        IngestResult(added, note, notMine)
     }
 
     private suspend fun retag(v: Video) {

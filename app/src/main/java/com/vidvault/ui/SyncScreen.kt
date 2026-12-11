@@ -22,6 +22,7 @@ import com.vidvault.grok.GrokCapture
 @Composable
 fun SyncScreen(vm: VaultViewModel) {
     var captured by remember { mutableIntStateOf(0) }
+    var skipped by remember { mutableIntStateOf(0) }
     var log by remember { mutableStateOf(listOf<String>()) }
     var showLog by remember { mutableStateOf(false) }
     var web by remember { mutableStateOf<WebView?>(null) }
@@ -50,7 +51,7 @@ fun SyncScreen(vm: VaultViewModel) {
                 Text(if (fullSync) "Full sync running: keep this tab open until it says complete."
                     else "Sign in with your Grok email and password. The first full sync starts by itself.",
                     style = MaterialTheme.typography.bodySmall)
-                Text("Videos seen this session: $captured" + (log.lastOrNull()?.let { "  ·  $it" } ?: ""),
+                Text("Your videos added: $captured · others skipped: $skipped" + (log.lastOrNull()?.let { "\n$it" } ?: ""),
                     Modifier.padding(top = 8.dp), style = MaterialTheme.typography.bodySmall)
                 val auto by vm.autoDownload.collectAsState()
                 Row(verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
@@ -92,14 +93,16 @@ fun SyncScreen(vm: VaultViewModel) {
                         val c = GrokCapture.parse(url, body)
                         val path = url.substringAfter("grok.com").substringBefore("&pageToken").take(70)
                         post {
-                            addLog(when {
-                                GrokCapture.isAssets(url) -> "${c.videos.size} video(s), ${c.images.size} image(s) ← $path"
-                                else -> "${c.posts.size} video post(s) ← $path"
-                            })
-                            captured += c.videos.size + c.posts.size
+                            if (GrokCapture.isAssets(url)) addLog("${c.videos.size} video(s), ${c.images.size} image(s) ← $path")
                             // Real data back means you're signed in.
                             if (c.videos.isNotEmpty() || c.images.isNotEmpty() || c.posts.isNotEmpty()) signedInSeen = true
-                            vm.ingest(c) { addLog(it) }
+                            vm.ingest(c) { r ->
+                                post {
+                                    captured += r.added.size; skipped += r.skipped
+                                    if (r.added.isNotEmpty()) addLog("added ${r.added.size} of your video(s)")
+                                    r.note?.let { addLog(it) }
+                                }
+                            }
                         }
                     }
                     @JavascriptInterface fun onLog(s: String) { post {

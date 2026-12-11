@@ -88,40 +88,35 @@ object GrokCapture {
      */
     val SYNC_JS = """
         (async function(){
-          async function pageAssets(mime){
+          // Your saved page loads your files from /rest/assets with no type filter; page it to the end.
+          async function pageAssets(extra, label){
             let token = null, pages = 0, n = 0;
             do {
-              let u = '/rest/assets?pageSize=50&mimeTypes=' + encodeURIComponent(mime);
+              let u = '/rest/assets?pageSize=50' + extra;
               if (token) u += '&pageToken=' + encodeURIComponent(token);
               let r, t;
               try { r = await fetch(u, {credentials:'include'}); t = await r.text(); }
-              catch(e) { Android.onLog(mime + ' failed: ' + e); return; }
-              if (!r.ok) { Android.onLog(mime + ' -> HTTP ' + r.status + ' ' + t.slice(0,100)); return; }
+              catch(e) { Android.onLog(label + ' failed: ' + e); return; }
+              if (!r.ok) { Android.onLog(label + ' -> HTTP ' + r.status + ' ' + t.slice(0,100)); return; }
               let j = {}; try { j = JSON.parse(t); } catch(e) { return; }
               n += (j.assets || []).length;
               token = j.nextPageToken || j.pageToken || null; pages++;
-            } while (token && pages < 400);
-            Android.onLog(mime + ': ' + n + ' asset(s) in ' + pages + ' page(s)');
+              if (pages % 5 == 0) Android.onLog(label + ': ' + n + ' so far…');
+            } while (token && pages < 2000);
+            Android.onLog(label + ': ' + n + ' file(s) in ' + pages + ' page(s)');
           }
-          for (const m of ['image/jpeg','image/png','image/webp']) await pageAssets(m);
-          await pageAssets('video/mp4');
-          // Your generations live in the post lists; non-owned posts are filtered out in the app.
-          // Known list plus other source names Grok may use for your own generations; unknown ones just fail.
-          const sources = ['MEDIA_POST_SOURCE_LIKED','MEDIA_POST_SOURCE_OWNED','MEDIA_POST_SOURCE_SELF','MEDIA_POST_SOURCE_USER',
-                           'MEDIA_POST_SOURCE_CREATED','MEDIA_POST_SOURCE_GENERATED','MEDIA_POST_SOURCE_MY_POSTS','MEDIA_POST_SOURCE_HISTORY'];
-          for (const flt of sources.map(function(x){ return {source:x}; }).concat([{}])) {
-            let cursor = null, pages = 0, n = 0;
-            do {
-              const body = {limit: 40, filter: flt}; if (cursor) body.cursor = cursor;
-              let r; try { r = await fetch('/rest/media/post/list', {method:'POST', credentials:'include',
-                  headers:{'content-type':'application/json'}, body: JSON.stringify(body)}); } catch(e) { break; }
-              if (!r.ok) { Android.onLog('posts -> HTTP ' + r.status); break; }
-              let j = {}; try { j = await r.json(); } catch(e) { break; }
-              n += (j.posts || []).length;
-              cursor = j.nextCursor || j.cursor || null; pages++;
-            } while (cursor && pages < 200);
-            Android.onLog('posts ' + JSON.stringify(flt) + ': ' + n + ' in ' + pages + ' page(s)');
-          }
+          await pageAssets('', 'Your files');
+          await pageAssets('&orderBy=ORDER_BY_CREATE_TIME', 'Your files (by date)');
+          // Saved posts: only used to add prompts and reference images to your own videos.
+          let cursor = null, pages = 0;
+          do {
+            const body = {limit: 40, filter: {source: 'MEDIA_POST_SOURCE_LIKED'}}; if (cursor) body.cursor = cursor;
+            let r; try { r = await fetch('/rest/media/post/list', {method:'POST', credentials:'include',
+                headers:{'content-type':'application/json'}, body: JSON.stringify(body)}); } catch(e) { break; }
+            if (!r.ok) break;
+            let j = {}; try { j = await r.json(); } catch(e) { break; }
+            cursor = j.nextCursor || j.cursor || null; pages++;
+          } while (cursor && pages < 200);
           Android.onLog('Sync finished');
         })();
     """.trimIndent()
