@@ -76,10 +76,9 @@ class VaultViewModel(app: Application) : AndroidViewModel(app) {
         .stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
 
     /** Ingests captured data; new videos are downloaded right away when auto-download is on. */
-    fun ingest(c: Captured, log: (String) -> Unit = {}) = viewModelScope.launch {
+    fun ingest(c: Captured, onResult: (com.vidvault.data.IngestResult) -> Unit = {}) = viewModelScope.launch {
         val r = repo.ingest(c)
-        if (r.added.isNotEmpty()) log("added ${r.added.size} of your video(s)")
-        r.note?.let(log)
+        onResult(r)
         if (r.added.isNotEmpty() && repo.autoDownload) downloadQueue.send(r.added)
         if (r.added.isNotEmpty() && !repo.autoDownload) probeMissingLengths()
     }
